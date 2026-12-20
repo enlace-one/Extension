@@ -134,6 +134,30 @@ var crypt = {
   },
 };
 
+// AES-256-GCM is a quantum-resistant symmetric cipher (about 128-bit
+// security against Grover's algorithm). The prefix keeps old CryptoJS data
+// decryptable when users select this format.
+async function encryptPqc(clear) {
+  const secret = String(crypt.secret);
+  const keyBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(String(clear)));
+  const bytes = new Uint8Array(iv.length + encrypted.byteLength);
+  bytes.set(iv);
+  bytes.set(new Uint8Array(encrypted), iv.length);
+  return `PQC1:${btoa(String.fromCharCode(...bytes))}`;
+}
+
+async function decryptPqc(cipher) {
+  if (!cipher.startsWith("PQC1:")) throw new Error("Invalid AES-256-GCM ciphertext");
+  const bytes = Uint8Array.from(atob(cipher.slice(5)), (char) => char.charCodeAt(0));
+  const keyBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(crypt.secret)));
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
+  const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
+  return new TextDecoder().decode(clear);
+}
+
 async function encrypt(value) {
   if (!(await isLocked())) {
     var secret = await chrome.storage.session
@@ -141,6 +165,8 @@ async function encrypt(value) {
       .then((value) => value.en_locked);
     crypt.secret = secret;
     switch (await getSetting("encryption-algorithm")) {
+      case "PQC":
+        return await encryptPqc(value);
       case "3DES":
         var cipherText = await crypt.encryptTripleDES(value);
         break;
@@ -164,6 +190,9 @@ async function decrypt(cipherText) {
       .get(["en_decrypt"])
       .then((value) => value.en_decrypt);
     crypt.secret = secret;
+    if (typeof cipherText === "string" && cipherText.startsWith("PQC1:")) {
+      return await decryptPqc(cipherText);
+    }
     //var decipher = await crypt.decrypt(cipherText);
     switch (await getSetting("decryption-algorithm")) {
       case "3DES":
@@ -204,8 +233,8 @@ default_settings = {
   "max-key-char-page-notes": 350,
   "max-value-char-page-notes": 7500,
   "max-title-char-page-notes": 350,
-  "encryption-algorithm": "AES",
-  "decryption-algorithm": "AES", // Used when changing from one algo to another
+  "encryption-algorithm": "PQC",
+  "decryption-algorithm": "PQC", // Used when changing from one algo to another
   "last-open-ref-file": "css_selectors.md",
   "zoomSetting": 1,
   "requests-excluded-content-types": ['image/', 'application/javascript', 'application/x-javascript', 'text/javascript'],
@@ -260,12 +289,30 @@ default_settings = {
   "refresher-pause-after-activity": "pause",
   "closer-mode": "inclusion",
   "closer-exclusion-list": "",
-  "closer-inclusion-list": "chrome://whats-new/\n/https:\\/\\/www\\.microsoft\\.com\\/es-es\\/edge\\/update\\/.*/",
+  "closer-inclusion-list": "chrome://whats-new/\n/https:\\/\\/www\\.microsoft\\.com\\/[a-z]{2}(?:-[a-z]{2})?\\/edge\\/update\\/.*/",
   "closer-pause-after-activity": "pause"
 
 };
 
 async function getSetting(setting_name) {
+  const localListSettings = [
+    "refresher-inclusion-list",
+    "refresher-exclusion-list",
+    "closer-inclusion-list",
+    "closer-exclusion-list",
+  ];
+  if (localListSettings.includes(setting_name)) {
+    const local = await chrome.storage.local.get([setting_name]);
+    if (local[setting_name] !== undefined) return local[setting_name];
+    const syncedSettings = await get("enlace-settings");
+    let value = syncedSettings?.[setting_name] ?? default_settings[setting_name];
+    const previousCloserDefault = "chrome://whats-new/\n/https:\\/\\/www\\.microsoft\\.com\\/es-es\\/edge\\/update\\/.*/";
+    if (setting_name === "closer-inclusion-list" && value === previousCloserDefault) {
+      value = default_settings[setting_name];
+    }
+    await chrome.storage.local.set({ [setting_name]: value });
+    return value;
+  }
   settings = await get("enlace-settings");
   if (settings) {
     if (setting_name in settings) {
@@ -304,6 +351,10 @@ async function getAllSettings() {
 
 
 async function storeSetting(setting_name, value) {
+  if (["refresher-inclusion-list", "refresher-exclusion-list", "closer-inclusion-list", "closer-exclusion-list"].includes(setting_name)) {
+    await chrome.storage.local.set({ [setting_name]: value });
+    return;
+  }
   console.log(`Setting ${setting_name} as ${value}`);
   settings = await get("enlace-settings");
   if (settings) {

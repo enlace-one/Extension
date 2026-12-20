@@ -580,13 +580,30 @@ if (url.includes("https://def.abc.hij/")) {
 async function updateUi() {
   if (!isUserScriptsAvailable()) return;
 
-  // Access settings from storage with default values.
-  const script = await chrome.storage.sync.get({
-    userScript: default_script,
-  });
+  // Keep user scripts locally so another synced device cannot restore an old copy.
+  const local = await chrome.storage.local.get("userScript");
+  let script = local.userScript;
+  if (script === undefined) {
+    const synced = await chrome.storage.sync.get("userScript");
+    script = synced.userScript ?? default_script;
+    await chrome.storage.local.set({ userScript: script });
+  }
 
   // Update UI with current values.
-  document.getElementById("script-editor").value = script["userScript"];
+  document.getElementById("script-editor").value = script;
+
+  // Chrome may remove registered user scripts during an extension update.
+  const existing = await chrome.userScripts.getScripts({ ids: [USER_SCRIPT_ID] });
+  if (existing.length) {
+    await chrome.userScripts.update([{ id: USER_SCRIPT_ID, js: [{ code: script }] }]);
+  } else {
+    await chrome.userScripts.register([{
+      id: USER_SCRIPT_ID,
+      matches: ["<all_urls>"],
+      world: "MAIN",
+      js: [{ code: script }],
+    }]);
+  }
 }
 
 if (isUserScriptsAvailable()) {
@@ -612,7 +629,7 @@ document
       const script = document.getElementById("script-editor").value;
 
       // Save script
-      chrome.storage.sync.set({ userScript: script }, function () {
+      chrome.storage.local.set({ userScript: script }, function () {
         showNotification("Script saved");
       });
 

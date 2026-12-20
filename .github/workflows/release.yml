@@ -1,0 +1,57 @@
+name: Release to Chrome Web Store
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: chrome-web-store
+    concurrency:
+      group: chrome-web-store-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release tag
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          manifest_version="$(node -p "require('./manifest.json').version")"
+          test "$version" = "$manifest_version" || {
+            echo "Tag $GITHUB_REF_NAME does not match manifest version $manifest_version" >&2
+            exit 1
+          }
+      - name: Package extension
+        run: zip -r extension.zip . -x './.git/*' './.github/*' './*.zip' './extension.zip'
+      - name: Upload and publish to Chrome Web Store
+        env:
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          token_response=$(curl -fsS https://oauth2.googleapis.com/token \
+            -d client_id="$CWS_CLIENT_ID" \
+            -d client_secret="$CWS_CLIENT_SECRET" \
+            -d refresh_token="$CWS_REFRESH_TOKEN" \
+            -d grant_type=refresh_token)
+          access_token=$(node -e "process.stdout.write(JSON.parse(process.argv[1]).access_token)" "$token_response")
+          upload_response=$(curl -fsS -X PUT \
+            -H "Authorization: Bearer $access_token" \
+            -H 'x-goog-api-version: 2' \
+            -H 'Content-Type: application/zip' \
+            --data-binary @extension.zip \
+            "https://www.googleapis.com/upload/chromewebstore/v1.1/items/$CWS_EXTENSION_ID")
+          node -e 'const r=JSON.parse(process.argv[1]); if (r.uploadState !== "SUCCESS") { console.error(r); process.exit(1); }' "$upload_response"
+          publish_response=$(curl -fsS -X POST \
+            -H "Authorization: Bearer $access_token" \
+            -H 'x-goog-api-version: 2' \
+            "https://www.googleapis.com/chromewebstore/v1.1/items/$CWS_EXTENSION_ID/publish")
+          node -e 'const r=JSON.parse(process.argv[1]); if (r.status?.[0] !== "OK") { console.error(r); process.exit(1); }' "$publish_response"

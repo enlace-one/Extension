@@ -57,6 +57,21 @@ async function storeDefaultPageNotes() {
 
 // Open options page on install or update and add page notes
 chrome.runtime.onInstalled.addListener(function(details) {
+    // Previous releases implicitly used CryptoJS AES when no algorithm was
+    // stored. Preserve that choice for existing profiles that already have data.
+    if (details.reason === "update") {
+      chrome.storage.sync.get(["enlace-settings"], async ({ "enlace-settings": settings = {} }) => {
+        if (settings["encryption-algorithm"] === undefined) {
+          const all = await chrome.storage.sync.get();
+          const hasEncryptedData = Object.keys(all).some((key) => key.startsWith("copy-value-") || key.startsWith("mde_"));
+          if (hasEncryptedData) {
+            settings["encryption-algorithm"] = "AES";
+            settings["decryption-algorithm"] = "AES";
+            await chrome.storage.sync.set({ "enlace-settings": settings });
+          }
+        }
+      });
+    }
     if (details.reason === 'install' || details.reason === 'update') {
       chrome.tabs.create({ url: 'options.html' });
     }
