@@ -79,6 +79,28 @@ async function hashString(str) {
   return hashHex;
 }
 
+function createSecureSalt() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes));
+}
+
+async function derivePasswordHash(password, salt) {
+  const saltBytes = Uint8Array.from(atob(salt), (char) => char.charCodeAt(0));
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations: 600000 },
+    material,
+    256
+  );
+  return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function store(key, value) {
   console.log(key, value);
   const data = {};

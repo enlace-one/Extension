@@ -324,28 +324,21 @@ async function regexSearch() {
 /////////
 function getTOC() {
     const headers = document.querySelectorAll("H1, H2, H3");
-    let returnHtml = '<ol>';
-    let currentLevel = 1;
+    const entries = [];
+    let currentLevel = 0;
 
     headers.forEach(function (header) {
         if (!header.innerText) {
             return;
         }
-        let id = header.id || `TOC-ID-${currentLevel}`;
+        let id = header.id || `TOC-ID-${entries.length + 1}`;
         header.id = id;
-
-        const headerLevel = parseInt(header.tagName.replace(/\D/g, ''), 10);
-        if (headerLevel > currentLevel) {
-            returnHtml += "<ol>";
-        } else if (headerLevel < currentLevel) {
-            returnHtml += "</ol>".repeat(currentLevel - headerLevel);
-        }
-
-        returnHtml += `<li class='toc-${header.tagName.toLowerCase()} toc-element' id='${id}'>${header.innerText}</li>`;
+        const headerLevel = Number(header.tagName.slice(1));
+        entries.push({ id, text: header.innerText, level: headerLevel });
         currentLevel = headerLevel;
     });
 
-    return returnHtml + "</ol>".repeat(currentLevel) + "</ol>";
+    return entries;
 }
 
 async function _openTocElement(id) {
@@ -971,15 +964,6 @@ function updateRequestResponseTable() {
         requestCell.appendChild(bodyLine);
 
         // Format response details
-        let responseHeaders = '';
-        if (lastResponse.responseHeaders) {
-            lastResponse.responseHeaders.forEach(header => {
-                if (!excludedHeaders.includes(header.name.toLowerCase())) {
-                    responseHeaders += `${header.name}: ${header.value}<br>`;
-                }
-            });
-        }
-
         let responseBody = lastResponse.body ? JSON.stringify(lastResponse.body, null, 2) : 'Chrome API does not allow access to response body';
 
         // Create and append formatted response details
@@ -994,7 +978,19 @@ function updateRequestResponseTable() {
         responseCell.appendChild(document.createElement("br"));
 
         const responseHeadersLine = document.createElement("div");
-        responseHeadersLine.innerHTML = `${responseHeaders}<br>Body:<br><pre>${responseBody}</pre>`;
+        (lastResponse.responseHeaders || []).forEach(header => {
+            if (!excludedHeaders.includes(header.name.toLowerCase())) {
+                const headerLine = document.createElement("div");
+                headerLine.textContent = `${header.name}: ${header.value}`;
+                responseHeadersLine.appendChild(headerLine);
+            }
+        });
+        const bodyLabel = document.createElement("div");
+        bodyLabel.textContent = "Body:";
+        responseHeadersLine.appendChild(bodyLabel);
+        const bodyPre = document.createElement("pre");
+        bodyPre.textContent = responseBody;
+        responseHeadersLine.appendChild(bodyPre);
         responseCell.appendChild(responseHeadersLine);
     }
 }
@@ -1389,12 +1385,16 @@ window.addEventListener("DOMContentLoaded", function() {
             args: []
         }, (results) => {
             console.log(results)
-            tocArea.innerHTML = results[0].result;
-            document.querySelectorAll(".toc-element").forEach(async function (element) {
-                element.addEventListener("click", async function () {
-                    openTocElement(element)
-                })
-            })
+            tocArea.replaceChildren();
+            const list = document.createElement("ol");
+            for (const entry of (results?.[0]?.result || [])) {
+                const item = document.createElement("li");
+                item.className = `toc-h${entry.level} toc-element`;
+                item.textContent = entry.text;
+                item.addEventListener("click", () => openTocElement({ id: entry.id }));
+                list.appendChild(item);
+            }
+            tocArea.appendChild(list);
         });
     });
 

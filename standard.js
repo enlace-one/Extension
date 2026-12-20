@@ -83,6 +83,9 @@ async function checkIfNoAccount() {
 }
 
 async function getValidationSalt() {
+    if (await get("password-kdf") === "pbkdf2-sha256-v1") {
+        return get("enlace-vs-v2")
+    }
     var salt = await get("enlace-vs")
     if (salt === undefined) {
         console.log("Generating Validation Salt")
@@ -93,6 +96,9 @@ async function getValidationSalt() {
 }
 
 async function getStorageSalt() {
+    if (await get("password-kdf") === "pbkdf2-sha256-v1") {
+        return get("enlace-ss-v2")
+    }
     var salt = await get("enlace-ss")
     if (salt === undefined) {
         console.log("Generating Storage Salt")
@@ -111,10 +117,17 @@ function lock() {
 
 
 async function unlock(key) {
-    const hashValidation = await hashString(key + await getValidationSalt())
+    const scheme = await get("password-kdf") || "legacy-sha256-v1"
+    const validationSalt = await getValidationSalt()
+    const hashValidation = scheme === "pbkdf2-sha256-v1"
+        ? await derivePasswordHash(key, validationSalt)
+        : await hashString(key + validationSalt)
     if (hashValidation == await get("hashValidation")) {
         // Store for unlocking
-        const hashKey = await hashString(key + await getStorageSalt())
+        const storageSalt = await getStorageSalt()
+        const hashKey = scheme === "pbkdf2-sha256-v1"
+            ? await derivePasswordHash(key, storageSalt)
+            : await hashString(key + storageSalt)
         chrome.storage.session.set({"en_locked": hashKey});
         chrome.storage.session.set({"en_decrypt": hashKey});
         runOnUnlock()
@@ -163,11 +176,27 @@ async function runOnUnlock() {
     }
 }
 
-async function setPassword(key) {
+async function setPassword(key, scheme = "legacy-sha256-v1") {
     // They will not be able to unencrypt already encrypted items
     console.log("Setting pw")
-    const hashValidation = await hashString(key + await getValidationSalt())
-    store("hashValidation", hashValidation)
+    if (scheme === "pbkdf2-sha256-v1") {
+        const validationSalt = createSecureSalt()
+        const storageSalt = createSecureSalt()
+        const hashValidation = await derivePasswordHash(key, validationSalt)
+        await chrome.storage.sync.set({
+            "password-kdf": scheme,
+            "enlace-vs-v2": validationSalt,
+            "enlace-ss-v2": storageSalt,
+            hashValidation,
+        })
+        return
+    }
+    const validationSalt = await getValidationSalt()
+    const hashValidation = await hashString(key + validationSalt)
+    await chrome.storage.sync.set({
+        "password-kdf": "legacy-sha256-v1",
+        hashValidation,
+    })
 }
 
 ///////////////
@@ -312,7 +341,11 @@ window.addEventListener("DOMContentLoaded", function() {
     document.getElementById("password").addEventListener('keydown', async function(event) {
         if (event.key === 'Enter') {
             if (document.getElementById('set-reset-pw').checked | createPw) {
-                await setPassword(document.getElementById("password").value)
+                const isFirstPassword = createPw
+                await setPassword(
+                    document.getElementById("password").value,
+                    isFirstPassword ? "legacy-sha256-v1" : "pbkdf2-sha256-v1"
+                )
                 await unlock(document.getElementById("password").value)
                 document.getElementById('set-reset-pw').checked = false
                 createPw = false

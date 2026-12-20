@@ -278,9 +278,9 @@ document
       return;
     }
     // Change hashValidation so new password unlocks app
-    await setPassword(pw1.value);
+    await setPassword(pw1.value, "pbkdf2-sha256-v1");
     // Set Encrypt Key
-    const hashKey = await hashString(pw1 + (await getStorageSalt()));
+    const hashKey = await derivePasswordHash(pw1.value, await getStorageSalt());
     await chrome.storage.session.set({ en_locked: hashKey });
     // Rotate all things
     if (await getSetting("encrypt-page-notes")) {
